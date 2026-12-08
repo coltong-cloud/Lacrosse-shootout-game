@@ -11,6 +11,16 @@ HARD_TIME_LIMIT = 3.0
 
 
 @dataclass
+class Attempt:
+    name: str
+    difficulty: str
+    goals: int
+    saves: int
+    misses: int
+    outcome: str
+
+
+@dataclass
 class State:
     name: str
     difficulty: str
@@ -25,6 +35,8 @@ class State:
     last_ac: int
     shot_start: float
     message: str
+    history: list[Attempt]
+
 
 def goalie_body(ar: int, ac: int) -> dict[int, str]:
     """Body cells {cell_index: emoji}: head, arms, torso, split legs."""
@@ -92,16 +104,23 @@ def resolve_shot(state: State, spot: int, body: dict[int, str], stick: dict[int,
     if spot in stick:
         stick_chance = 0.85 if state.difficulty == "Hard" else 0.70
         if state.mode == "Power":
-            stick_chance -= 0.20   
+            stick_chance -= 0.20
         if random.random() < stick_chance:
             return "stick"
         return "goal"
-    
+
     if state.mode == "Accurate" and near_body(spot, body) and random.random() < 0.25:
         return "save"
 
     return "goal"
 
+
+def get_outcome(goals: int, saves: int, misses: int) -> str:
+    if goals > saves + misses:
+        return "Win 🏆"
+    elif goals == saves + misses:
+        return "Tie"
+    return "Loss 🧤"
 
 
 def build_goal_table(shot: int, ar: int, ac: int) -> Table:
@@ -145,8 +164,6 @@ def build_shot_picker() -> Table:
     return Table(grid)
 
 
-
-
 @route
 def index(state: State) -> Page:
     return Page(state, [
@@ -162,12 +179,15 @@ def index(state: State) -> Page:
         Button("Easy", start_game, [Argument("difficulty", "Easy")]),
         Button("Medium", start_game, [Argument("difficulty", "Medium")]),
         Button("Hard (Shot Clock)", start_game, [Argument("difficulty", "Hard")]),
+        HorizontalRule(),
+        Button("View Attempt History (" + str(len(state.history)) + ")", history),
     ])
 
 
 @route
 def start_game(state: State, name: str, difficulty: str) -> Page:
-    state.name = name if name else "Player"
+    cleaned_name = name.strip()
+    state.name = cleaned_name if cleaned_name else "Player"
     state.difficulty = difficulty
     state.mode = "Accurate"
     state.shots_taken = 0
@@ -257,15 +277,25 @@ def shoot(state: State, spot: int) -> Page:
     state.shot_start = time.time()
 
     if state.shots_taken >= ROUNDS:
+        outcome = get_outcome(state.goals, state.saves, state.misses)
+        state.history.append(Attempt(
+            name=state.name,
+            difficulty=state.difficulty,
+            goals=state.goals,
+            saves=state.saves,
+            misses=state.misses,
+            outcome=outcome,
+        ))
         return final_page(state)
     return game(state)
 
 
 @route
 def final_page(state: State) -> Page:
-    if state.goals > state.saves + state.misses:
+    outcome = get_outcome(state.goals, state.saves, state.misses)
+    if outcome == "Win 🏆":
         verdict = "You win! 🏆"
-    elif state.goals == state.saves + state.misses:
+    elif outcome == "Tie":
         verdict = "It's a tie!"
     else:
         verdict = "The goalie wins this one. 🧤"
@@ -290,9 +320,35 @@ def final_page(state: State) -> Page:
         Text(str(state.goals) + " goals, " + str(state.saves) + " saves, " + str(state.misses) + " misses"),
         Text(verdict),
         Text(fav_text),
+        Button("View History", history),
         Button("Play Again", index),
     ]
     return Page(state, content)
 
 
-start_server(State("", "Medium", "Accurate", 0, 0, 0, 0, [0] * (SIZE * SIZE), -1, 2, 2, 0.0, ""))
+@route
+def history(state: State) -> Page:
+    content = [Header("📜 Attempt History")]
+
+    if len(state.history) == 0:
+        content.append(Text("No completed games yet. Play a round to log your first attempt!"))
+    else:
+        rows = [["#", "Player", "Difficulty", "Goals", "Saves", "Misses", "Result"]]
+        for idx, attempt in enumerate(state.history, start=1):
+            rows.append([
+                str(idx),
+                attempt.name,
+                attempt.difficulty,
+                str(attempt.goals),
+                str(attempt.saves),
+                str(attempt.misses),
+                attempt.outcome,
+            ])
+        content.append(Table(rows))
+
+    content.append(HorizontalRule())
+    content.append(Button("Home", index))
+    return Page(state, content)
+
+
+start_server(State("", "Medium", "Accurate", 0, 0, 0, 0, [0] * (SIZE * SIZE), -1, 2, 2, 0.0, "", []))
